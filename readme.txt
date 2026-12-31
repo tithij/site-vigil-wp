@@ -2,10 +2,11 @@
 Contributors: sitevigil
 Tags: monitoring, uptime, analytics
 Requires at least: 5.8
-Tested up to: 6.4
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.5.2
+Stable tag: 0.6.0
 License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Lightweight visitor tracking and uptime monitoring for WordPress, powered by Site Vigil.
 
@@ -21,6 +22,43 @@ read-only summary of what Site Vigil already knows about your site.
 * Connect to your Site Vigil dashboard (automatic or via pairing code)
 * At-a-glance status widget: uptime, last incident, SSL/domain expiry, traffic
 
+A Site Vigil account is required. The free plan covers one site with uptime
+checks every 15 minutes and email alerts. SSL, DNS, keyword and domain expiry
+checks need a paid plan.
+
+== External services ==
+
+This plugin is a client for Site Vigil (https://www.site-vigil.com), a website
+monitoring and visitor analytics service. It contacts the service only after
+you connect the plugin to your Site Vigil account. Nothing is sent before that.
+
+**Connecting (app.site-vigil.com and Site Vigil's API on supabase.co).** When you
+click "Connect automatically", your browser opens Site Vigil with your site's
+address, the plugin version and a one-time security value. When you return, or
+when you enter a pairing code, the plugin exchanges that code for a connection
+token and your tracking ID.
+
+**Status summary (Site Vigil's API on supabase.co).** When an administrator opens
+the settings page or the wp-admin dashboard, the plugin sends its connection
+token to fetch your site's status, uptime and traffic figures. The result is
+cached for 4 minutes.
+
+**Visitor tracking (t.site-vigil.com).** While a tracking ID is set, each public
+page view sends the page path, the referring page, the time, whether the visitor
+arrived or left, and a random session ID. The service stores these with the
+browser's user agent, device type and approximate location (country, region and
+city). It uses the visitor's IP address to work out the location and an anonymous
+visitor ID that changes every week, but does not store it. No cookies are set. The session ID is kept
+in the browser tab's session storage and is cleared when the tab closes. Logged-in users
+who can edit posts are not tracked while they see the admin bar.
+
+To stop tracking, choose Disconnect under Settings → Site Vigil, or deactivate
+the plugin. You are responsible for telling your visitors about this tracking
+where the law requires it.
+
+* Terms of service: https://docs.site-vigil.com/terms
+* Privacy policy: https://docs.site-vigil.com/privacy
+
 == Installation ==
 
 1. Upload the plugin to `/wp-content/plugins/site-vigil`
@@ -29,7 +67,32 @@ read-only summary of what Site Vigil already knows about your site.
    account — either "Connect automatically" or with a pairing code. Your
    tracking ID is set automatically; there's nothing to copy by hand.
 
+== Frequently Asked Questions ==
+
+= Do the uptime checks run on my server? =
+
+No. They run from Site Vigil, so they keep working when your site is down.
+
+= Does it use cookies? =
+
+No. It keeps a random session ID in the browser tab's session storage, which is
+cleared when the tab closes.
+
+= How do I turn visitor tracking off? =
+
+Go to Settings → Site Vigil and choose Disconnect. That removes the tracking
+script from your site.
+
 == Changelog ==
+
+= 0.6.0 =
+* Disconnect now also stops visitor tracking. Before, the tracking script stayed
+  on the site after disconnecting
+* If a site is still being tracked but isn't connected, the settings page says so
+  and offers a button to stop
+* The connect screen explains what visitor data is sent before you connect
+* Updates now come from WordPress.org instead of GitHub
+* Admin styles and scripts are loaded as files instead of inline
 
 = 0.5.2 =
 * Fixed a CSRF gap in the connect callback: it previously trusted a bare

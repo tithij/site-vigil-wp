@@ -19,7 +19,11 @@ Every uptime, SSL-expiry, and domain-expiry check originates from Site Vigil's o
 3. Activate the plugin, then go to **Settings → Site Vigil**.
 4. Click **Connect automatically** — you'll be sent to Site Vigil to approve the connection and pick or create the site, then bounced back to wp-admin. No password is needed there. If the redirect doesn't work, expand **Connect manually** and paste a pairing code generated from **Administration → Sites** (select the site) → **CMS Plugin** on the dashboard instead. Either way, your tracking ID is set automatically — there's nothing to copy by hand.
 
-Once a release is published, this plugin checks GitHub for updates and will show a normal wp-admin update notification — no need to manually re-download.
+## Updates
+
+From 0.6.0, updates come from WordPress.org. Versions before that updated from this repository's GitHub releases.
+
+**Maintainers:** don't publish 0.6.0 as a GitHub release until the WordPress.org listing is live. Existing installs will move to 0.6.0 through GitHub, and after that only WordPress.org can update them.
 
 ## License
 
