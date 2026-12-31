@@ -446,6 +446,8 @@ class Site_Vigil_Connector {
         if ( ! $summary || ! empty( $summary['error'] ) ) {
             $message = $summary['error'] ?? 'Unexpected error fetching summary.';
             echo '<div class="notice notice-error inline"><p>' . esc_html( $message ) . '</p></div>';
+            // Disconnect stops visitor tracking, so it must work while the API is down.
+            self::render_actions();
             return;
         }
 
@@ -536,7 +538,12 @@ class Site_Vigil_Connector {
             <?php endif; ?>
         </div>
         <?php endif; ?>
+        <?php
+        self::render_actions( $status );
+    }
 
+    private static function render_actions( $status = '' ) {
+        ?>
         <div class="svc-actions" id="svc-actions">
             <a href="<?php echo esc_url( self::deep_link_url() ); ?>" class="button button-primary<?php echo 'OFFLINE' === $status ? ' svc-btn-danger' : ''; ?>" target="_blank" rel="noopener noreferrer">
                 <?php echo 'OFFLINE' === $status ? 'View incident' : 'View full dashboard'; ?> <?php self::the_icon( 'arrow' ); ?>
