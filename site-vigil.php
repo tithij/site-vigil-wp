@@ -1,36 +1,34 @@
 <?php
 /**
  * Plugin Name: Site Vigil
- * Plugin URI: https://site-vigil.com
+ * Plugin URI: https://www.site-vigil.com/
  * Description: Lightweight visitor tracking and uptime monitoring for WordPress, powered by Site Vigil.
- * Version: 0.5.2
+ * Version: 0.6.0
+ * Requires at least: 5.8
+ * Requires PHP: 7.4
  * Author: Site Vigil
- * License: GPL v2 or later
+ * Author URI: https://www.site-vigil.com
+ * License: GPLv2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain: site-vigil
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'SITE_VIGIL_VERSION', '0.5.2' );
+define( 'SITE_VIGIL_VERSION', '0.6.0' );
 define( 'SITE_VIGIL_OPTION_KEY', 'site_vigil_tracking_id' );
 
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-connector.php';
 Site_Vigil_Connector::init();
 
-// Self-hosted auto-updates via GitHub Releases (spec §9.2) — no WP.org
-// listing exists, so without this the plugin would never notify admins of
-// new versions. Points at release *assets* (the built, .distignore-clean
-// zip), not GitHub's auto-generated source archive.
-require_once plugin_dir_path( __FILE__ ) . 'includes/plugin-update-checker/plugin-update-checker.php';
-use YahnisElsts\PluginUpdateChecker\v5\PucFactory;
-
-$site_vigil_update_checker = PucFactory::buildUpdateChecker(
-    'https://github.com/tithij/site-vigil-wp/',
-    __FILE__,
-    'site-vigil'
-);
-$site_vigil_update_checker->getVcsApi()->enableReleaseAssets( '/^site-vigil-wp-.*\.zip$/i' );
+// Versions before 0.6.0 updated themselves from GitHub and left this cron event
+// behind. Updates now come from WordPress.org, so remove it when it next fires.
+add_action( 'puc_cron_check_updates-site-vigil', 'site_vigil_clear_legacy_update_cron' );
+function site_vigil_clear_legacy_update_cron() {
+    wp_clear_scheduled_hook( 'puc_cron_check_updates-site-vigil' );
+}
 
 add_action( 'admin_menu', 'site_vigil_add_settings_page' );
 function site_vigil_add_settings_page() {
@@ -76,8 +74,8 @@ function site_vigil_inject_tracker() {
     // Endpoint and session key match the site-vigil-visitors npm package (core.ts).
     $endpoint    = 'https://t.site-vigil.com';
     $session_key = 'tithij_session';
+    ob_start();
     ?>
-<script type="module">
 (function () {
   var siteId     = <?php echo wp_json_encode( $tracking_id ); ?>;
   var endpoint   = <?php echo wp_json_encode( $endpoint ); ?>;
@@ -111,6 +109,6 @@ function site_vigil_inject_tracker() {
   send('visit');
   window.addEventListener('beforeunload', function () { send('leave'); });
 })();
-</script>
-<?php
+    <?php
+    wp_print_inline_script_tag( ob_get_clean(), [ 'type' => 'module' ] );
 }

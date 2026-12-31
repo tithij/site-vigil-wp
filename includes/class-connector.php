@@ -19,6 +19,8 @@ class Site_Vigil_Connector {
 
     const API_BASE = 'https://phypjtigarnygtfvsseh.supabase.co/functions/v1';
     const APP_URL   = 'https://app.site-vigil.com';
+    const TERMS_URL   = 'https://docs.site-vigil.com/terms';
+    const PRIVACY_URL = 'https://docs.site-vigil.com/privacy';
 
     const TOKEN_OPTION      = 'site_vigil_plugin_token';
     const WEBSITE_ID_OPTION = 'site_vigil_website_id';
@@ -33,7 +35,18 @@ class Site_Vigil_Connector {
         add_action( 'admin_post_site_vigil_connect_manual', [ __CLASS__, 'handle_manual_code' ] );
         add_action( 'admin_post_site_vigil_disconnect', [ __CLASS__, 'handle_disconnect' ] );
         add_action( 'admin_post_site_vigil_refresh_summary', [ __CLASS__, 'handle_refresh' ] );
+        add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_assets' ] );
         add_action( 'wp_dashboard_setup', [ __CLASS__, 'register_dashboard_widget' ] );
+    }
+
+    /** Only the two screens that show the connector need these. */
+    public static function enqueue_assets( $hook_suffix ) {
+        if ( ! in_array( $hook_suffix, [ 'settings_page_site-vigil', 'index.php' ], true ) ) {
+            return;
+        }
+        $base = plugin_dir_url( __DIR__ ) . 'assets/';
+        wp_enqueue_style( 'site-vigil-admin', $base . 'admin.css', [], SITE_VIGIL_VERSION );
+        wp_enqueue_script( 'site-vigil-admin', $base . 'admin.js', [], SITE_VIGIL_VERSION, true );
     }
 
     public static function is_connected() {
@@ -149,7 +162,7 @@ class Site_Vigil_Connector {
     }
 
     /**
-     * Local-only: forgets the stored token. The authoritative server-side
+     * Stops visitor tracking (no tracking ID, no snippet) and forgets the stored token. The authoritative server-side
      * revoke is the dashboard's own Disconnect action (Admin → Site
      * Management) — this plugin holds a plugin_token, not a user session, so
      * it can't call admin-actions itself.
@@ -159,6 +172,7 @@ class Site_Vigil_Connector {
             wp_die( 'Forbidden', 403 );
         }
         check_admin_referer( 'site_vigil_disconnect' );
+        delete_option( SITE_VIGIL_OPTION_KEY );
         delete_option( self::TOKEN_OPTION );
         delete_option( self::WEBSITE_ID_OPTION );
         delete_transient( self::SUMMARY_TRANSIENT );
@@ -256,6 +270,22 @@ class Site_Vigil_Connector {
         return isset( $icons[ $name ] ) ? $icons[ $name ] : '';
     }
 
+    private static function the_icon( $name ) {
+        $shape = [ 'd' => true, 'x' => true, 'y' => true, 'width' => true, 'height' => true, 'rx' => true, 'cx' => true, 'cy' => true, 'r' => true ];
+        echo wp_kses(
+            self::icon( $name ),
+            [
+                'svg'    => [
+                    'width' => true, 'height' => true, 'viewbox' => true, 'fill' => true, 'stroke' => true,
+                    'stroke-width' => true, 'stroke-linecap' => true, 'stroke-linejoin' => true,
+                ],
+                'path'   => $shape,
+                'rect'   => $shape,
+                'circle' => $shape,
+            ]
+        );
+    }
+
     /** wp_dashboard_setup callback — only registers the widget for users who could act on it. */
     public static function register_dashboard_widget() {
         if ( ! current_user_can( 'manage_options' ) ) {
@@ -273,7 +303,6 @@ class Site_Vigil_Connector {
      * wanted — that stays on the settings page.
      */
     public static function render_dashboard_widget() {
-        self::print_styles();
         echo '<div id="site-vigil-connector" class="svc-dash">';
         if ( ! self::is_connected() ) {
             self::render_dashboard_prompt(
@@ -308,7 +337,6 @@ class Site_Vigil_Connector {
         if ( $error ) {
             delete_transient( 'site_vigil_connect_error' );
         }
-        self::print_styles();
         $summary = self::is_connected() ? self::fetch_summary() : null;
         $show_connect_hero = ! self::is_connected() || ! empty( $summary['disconnected'] );
         ?>
@@ -333,6 +361,7 @@ class Site_Vigil_Connector {
                     <?php if ( ! empty( $summary['disconnected'] ) ) : ?>
                         <div class="notice notice-warning inline"><p>Disconnected from Site Vigil — the connection was reset. Reconnect below.</p></div>
                     <?php endif; ?>
+                    <?php self::render_tracking_still_on(); ?>
                     <?php self::render_connect_hero(); ?>
                 <?php else : ?>
                     <?php self::render_widget( $summary ); ?>
@@ -342,23 +371,56 @@ class Site_Vigil_Connector {
         <?php
     }
 
+    /** Shown before connecting: connecting is what turns visitor tracking on. */
+    private static function render_data_notice() {
+        ?>
+        <div class="svc-data-notice">
+            <strong>Connecting turns on visitor tracking.</strong>
+            Your public pages will send Site Vigil the page visited, the referring page, a random session ID, and browser details. Site Vigil uses the visitor's IP address to work out an approximate location and an anonymous visitor ID, but doesn't store the address. No cookies are used. You can stop this at any time with Disconnect.
+            <a href="<?php echo esc_url( self::TERMS_URL ); ?>" target="_blank" rel="noopener noreferrer">Terms</a> ·
+            <a href="<?php echo esc_url( self::PRIVACY_URL ); ?>" target="_blank" rel="noopener noreferrer">Privacy policy</a>
+        </div>
+        <?php
+    }
+
+    /**
+     * A site can have a tracking ID but no connection (reset from the dashboard,
+     * or set up before 0.4.0). Say so, and offer a way to turn tracking off.
+     */
+    private static function render_tracking_still_on() {
+        if ( '' === get_option( SITE_VIGIL_OPTION_KEY, '' ) ) {
+            return;
+        }
+        ?>
+        <div class="notice notice-info inline">
+            <p>Visitor tracking is still on for this site, even though it isn't connected.</p>
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0 0 10px;">
+                <?php wp_nonce_field( 'site_vigil_disconnect' ); ?>
+                <input type="hidden" name="action" value="site_vigil_disconnect" />
+                <button type="submit" class="button">Stop visitor tracking</button>
+            </form>
+        </div>
+        <?php
+    }
+
     private static function render_connect_hero() {
         ?>
         <div class="svc-connect-hero">
             <h2>Let's connect this site</h2>
             <p>Link this site to your Site Vigil dashboard to see uptime, SSL, domain, and visitor stats right here in wp&#8209;admin. One step sets up tracking and monitoring together — no separate tracking ID to copy.</p>
+            <?php self::render_data_notice(); ?>
             <p class="svc-connect-primary">
                 <a href="<?php echo esc_url( self::connect_url() ); ?>" class="button button-primary button-hero svc-btn-icon" target="_blank" rel="noopener noreferrer">
-                    <?php echo self::icon( 'connect' ); ?> Connect automatically
+                    <?php self::the_icon( 'connect' ); ?> Connect automatically
                 </a>
             </p>
-            <div class="svc-trust-line"><?php echo self::icon( 'shield' ); ?> No password required — you'll approve this from your Site Vigil dashboard.</div>
+            <div class="svc-trust-line"><?php self::the_icon( 'shield' ); ?> No password required — you'll approve this from your Site Vigil dashboard.</div>
 
             <details class="svc-manual">
-                <summary><?php echo self::icon( 'chev' ); ?> Connect manually</summary>
+                <summary><?php self::the_icon( 'chev' ); ?> Connect manually</summary>
 
                 <div class="svc-fallback-note">
-                    <?php echo self::icon( 'warn' ); ?>
+                    <?php self::the_icon( 'warn' ); ?>
                     <div>Get these from Site Vigil (Administration → Sites → this site → CMS Plugin → "Connect manually") — you're already logged in there.</div>
                 </div>
 
@@ -377,117 +439,6 @@ class Site_Vigil_Connector {
                 </form>
             </details>
         </div>
-        <?php
-    }
-
-    private static function print_styles() {
-        static $printed = false;
-        if ( $printed ) {
-            return;
-        }
-        $printed = true;
-        ?>
-        <style>
-            #site-vigil-connector{
-                --sv-teal:#298E7A; --sv-teal-dark:#1F6E5E;
-                --sv-success:#16A34A; --sv-success-tint:#EDFBF2;
-                --sv-danger:#DC2626; --sv-danger-tint:#FDF0F0;
-                --sv-warning:#D97706; --sv-warning-tint:#FEF6E9;
-                --svc-border:#dcdcde; --svc-ink:#1d2327; --svc-muted:#6b7280;
-                background:#fff; border:1px solid var(--svc-border); border-radius:10px;
-                max-width:820px; overflow:hidden; box-shadow:0 1px 2px rgba(0,0,0,.03);
-            }
-            /* Dashboard-widget context: WP's own .postbox already supplies the
-               card chrome (background, border, shadow) — reset ours so the
-               reused render_widget() markup doesn't sit in a card-in-a-card. */
-            #site-vigil-connector.svc-dash{ background:none; border:none; border-radius:0; max-width:none; box-shadow:none; }
-            #site-vigil-connector .svc-mono{ font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace; }
-            #site-vigil-connector .svc-brandbar{ display:flex; align-items:center; gap:10px; padding:14px 20px; border-bottom:1px solid var(--svc-border); }
-            #site-vigil-connector .svc-brandmark{ width:26px; height:26px; border-radius:7px; background:linear-gradient(135deg,var(--sv-teal),var(--sv-teal-dark)); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
-            #site-vigil-connector .svc-brand-name{ font-weight:600; font-size:15px; letter-spacing:-.01em; color:var(--svc-ink); }
-            #site-vigil-connector .svc-brand-meta{ margin-left:auto; font-size:12.5px; color:var(--svc-muted); }
-            #site-vigil-connector .svc-body{ padding:20px; }
-
-            #site-vigil-connector .svc-connect-hero h2{ font-size:17px; margin:0 0 6px; font-weight:600; letter-spacing:-.01em; color:var(--svc-ink); }
-            #site-vigil-connector .svc-connect-hero p{ font-size:13.5px; color:var(--svc-muted); line-height:1.55; margin:0 0 18px; max-width:52ch; }
-            #site-vigil-connector .svc-connect-primary{ margin:0 0 12px; }
-            #site-vigil-connector .svc-btn-icon{ display:inline-flex; align-items:center; gap:7px; }
-            #site-vigil-connector .svc-trust-line{ display:flex; align-items:center; gap:7px; font-size:12px; color:#8b93a1; margin-top:6px; }
-            #site-vigil-connector .svc-manual{ margin-top:18px; padding-top:16px; border-top:1px solid #eee; }
-            #site-vigil-connector .svc-manual summary{ cursor:pointer; font-size:13px; color:var(--sv-teal); font-weight:600; list-style:none; display:flex; align-items:center; gap:6px; }
-            #site-vigil-connector .svc-manual summary::-webkit-details-marker{ display:none; }
-            #site-vigil-connector .svc-manual summary svg{ transition:.15s; }
-            #site-vigil-connector .svc-manual[open] summary svg{ transform:rotate(90deg); }
-            #site-vigil-connector .svc-fallback-note{ display:flex; gap:8px; align-items:flex-start; background:var(--sv-warning-tint); border:1px solid #f3ddb2; border-radius:7px; padding:10px 12px; margin-top:12px; font-size:12px; color:#7a5205; line-height:1.5; }
-            #site-vigil-connector .svc-fallback-note svg{ flex-shrink:0; margin-top:1px; }
-            #site-vigil-connector .svc-field-row{ margin-top:10px; }
-            #site-vigil-connector .svc-field-row label{ display:block; font-size:11.5px; font-weight:600; color:var(--svc-muted); text-transform:uppercase; letter-spacing:.03em; margin-bottom:5px; }
-            #site-vigil-connector .svc-field-row input{ font-size:13px; border:1px solid var(--svc-border); border-radius:7px; padding:9px 12px; width:100%; max-width:320px; }
-            #site-vigil-connector .svc-fallback-actions{ margin-top:12px; }
-            #site-vigil-connector .svc-pairing-hint{ font-size:11.5px; color:#9aa0a8; margin-top:8px; line-height:1.5; }
-
-            #site-vigil-connector .svc-status-row{ display:flex; align-items:center; gap:12px; margin-bottom:4px; }
-            #site-vigil-connector .svc-pulse-dot{ position:relative; width:10px; height:10px; border-radius:50%; flex-shrink:0; }
-            #site-vigil-connector .svc-pulse-dot::after{ content:''; position:absolute; inset:-6px; border-radius:50%; opacity:.35; animation:svcPulse 2.2s ease-out infinite; }
-            #site-vigil-connector .svc-pulse-dot.svc-online{ background:var(--sv-success); }
-            #site-vigil-connector .svc-pulse-dot.svc-online::after{ background:var(--sv-success); }
-            #site-vigil-connector .svc-pulse-dot.svc-degraded{ background:var(--sv-warning); }
-            #site-vigil-connector .svc-pulse-dot.svc-degraded::after{ background:var(--sv-warning); }
-            #site-vigil-connector .svc-pulse-dot.svc-down{ background:var(--sv-danger); }
-            #site-vigil-connector .svc-pulse-dot.svc-down::after{ background:var(--sv-danger); animation-duration:1.1s; }
-            @keyframes svcPulse{ 0%{ transform:scale(.6); opacity:.5; } 100%{ transform:scale(1.9); opacity:0; } }
-            #site-vigil-connector .svc-status-text{ font-weight:600; font-size:15px; }
-            #site-vigil-connector .svc-status-text.svc-online{ color:#0f7a44; }
-            #site-vigil-connector .svc-status-text.svc-degraded{ color:#8a5a06; }
-            #site-vigil-connector .svc-status-text.svc-down{ color:var(--sv-danger); }
-            #site-vigil-connector .svc-status-meta{ margin-left:auto; font-size:12.5px; color:var(--svc-muted); }
-            #site-vigil-connector .svc-lede{ font-size:13.5px; color:var(--svc-muted); margin:2px 0 16px; line-height:1.5; }
-
-            #site-vigil-connector .svc-alert-banner{ display:flex; gap:10px; align-items:flex-start; background:var(--sv-danger-tint); border:1px solid #f6cccc; border-radius:8px; padding:12px 14px; margin-bottom:16px; font-size:13px; color:#7a1f1f; line-height:1.5; }
-            #site-vigil-connector .svc-alert-banner svg{ flex-shrink:0; margin-top:1px; }
-            #site-vigil-connector .svc-alert-banner b{ color:#5c1414; }
-
-            #site-vigil-connector .svc-stats{ display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--svc-border); border:1px solid var(--svc-border); border-radius:8px; overflow:hidden; margin-bottom:16px; }
-            #site-vigil-connector .svc-stat{ background:#fff; padding:12px 13px; }
-            #site-vigil-connector .svc-stat__label{ display:flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:#8b93a1; margin-bottom:6px; }
-            #site-vigil-connector .svc-stat__label svg{ opacity:.75; }
-            #site-vigil-connector .svc-stat__value{ font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-weight:600; font-size:16px; color:var(--svc-ink); }
-            #site-vigil-connector .svc-stat__value--muted{ color:#b8bec7; font-size:14px; }
-            #site-vigil-connector .svc-stat__value--warn{ color:var(--sv-warning); }
-            #site-vigil-connector .svc-stat__unit{ font-size:11px; font-weight:500; color:#8b93a1; }
-
-            #site-vigil-connector .svc-incident-line{ display:flex; align-items:center; gap:8px; font-size:13px; color:var(--svc-muted); padding:11px 13px; background:#fafafb; border:1px solid var(--svc-border); border-radius:8px; margin-bottom:16px; }
-            #site-vigil-connector .svc-incident-line b{ color:var(--svc-ink); font-weight:600; }
-            #site-vigil-connector .svc-incident-line svg{ flex-shrink:0; color:var(--sv-success); }
-            #site-vigil-connector .svc-incident-line.svc-none svg{ color:#9aa0a8; }
-
-            #site-vigil-connector .svc-actions{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-            #site-vigil-connector .svc-btn-danger{ background:var(--sv-danger); border-color:var(--sv-danger); }
-            #site-vigil-connector .svc-btn-danger:hover{ background:#b91c1c; border-color:#b91c1c; }
-            #site-vigil-connector .svc-danger-link{ color:#b23a3a; margin-left:auto; }
-            #site-vigil-connector .svc-danger-link:hover{ color:var(--sv-danger); }
-            #site-vigil-connector .svc-confirm{ margin-top:16px; padding:12px 14px; border:1px solid #d63638; background:#fcf0f1; border-radius:6px; }
-            #site-vigil-connector .svc-confirm p{ margin:0 0 10px; font-size:13px; color:#1d2327; }
-            #site-vigil-connector .svc-confirm__actions{ display:flex; gap:8px; }
-
-            @media (max-width:782px){
-                #site-vigil-connector .svc-stats{ grid-template-columns:repeat(2,1fr); }
-            }
-            @media (max-width:480px){
-                #site-vigil-connector .svc-stats{ grid-template-columns:1fr; }
-                #site-vigil-connector .svc-danger-link{ margin-left:0; }
-            }
-        </style>
-        <script>
-            function svcShowDisconnectConfirm() {
-                document.getElementById( 'svc-actions' ).style.display = 'none';
-                document.getElementById( 'svc-confirm' ).style.display = 'block';
-            }
-            function svcHideDisconnectConfirm() {
-                document.getElementById( 'svc-confirm' ).style.display = 'none';
-                document.getElementById( 'svc-actions' ).style.display = 'flex';
-            }
-        </script>
         <?php
     }
 
@@ -523,7 +474,7 @@ class Site_Vigil_Connector {
         <?php if ( 'OFFLINE' === $status ) : ?>
             <p class="svc-lede">We're watching closely and will alert you the moment it recovers.</p>
             <div class="svc-alert-banner">
-                <?php echo self::icon( 'warn' ); ?>
+                <?php self::the_icon( 'warn' ); ?>
                 <div><b>Confirmed before alerting</b> — this isn't a one&#8209;off blip. Site owners have been notified.</div>
             </div>
         <?php elseif ( 'DEGRADED' === $status ) : ?>
@@ -534,15 +485,15 @@ class Site_Vigil_Connector {
 
         <div class="svc-stats">
             <div class="svc-stat">
-                <span class="svc-stat__label"><?php echo self::icon( 'active' ); ?>Active now</span>
+                <span class="svc-stat__label"><?php self::the_icon( 'active' ); ?>Active now</span>
                 <span class="svc-stat__value"><?php echo esc_html( $summary['active_now'] ?? 0 ); ?></span>
             </div>
             <div class="svc-stat">
-                <span class="svc-stat__label"><?php echo self::icon( 'sessions' ); ?>Sessions today</span>
+                <span class="svc-stat__label"><?php self::the_icon( 'sessions' ); ?>Sessions today</span>
                 <span class="svc-stat__value"><?php echo esc_html( $summary['sessions_today'] ?? 0 ); ?></span>
             </div>
             <div class="svc-stat">
-                <span class="svc-stat__label"><?php echo self::icon( 'response' ); ?>Avg response</span>
+                <span class="svc-stat__label"><?php self::the_icon( 'response' ); ?>Avg response</span>
                 <?php if ( isset( $summary['avg_response_ms'] ) && null !== $summary['avg_response_ms'] ) : ?>
                     <span class="svc-stat__value"><?php echo esc_html( $summary['avg_response_ms'] ); ?><span class="svc-stat__unit">ms</span></span>
                 <?php else : ?>
@@ -550,13 +501,13 @@ class Site_Vigil_Connector {
                 <?php endif; ?>
             </div>
             <div class="svc-stat">
-                <span class="svc-stat__label"><?php echo self::icon( 'uptime' ); ?>Uptime (30d)</span>
+                <span class="svc-stat__label"><?php self::the_icon( 'uptime' ); ?>Uptime (30d)</span>
                 <span class="svc-stat__value <?php echo isset( $summary['uptime_pct_30d'] ) && $summary['uptime_pct_30d'] < 99 ? 'svc-stat__value--warn' : ''; ?>">
                     <?php echo isset( $summary['uptime_pct_30d'] ) ? esc_html( $summary['uptime_pct_30d'] ) . '%' : '—'; ?>
                 </span>
             </div>
             <div class="svc-stat">
-                <span class="svc-stat__label"><?php echo self::icon( 'domain' ); ?>Domain expires</span>
+                <span class="svc-stat__label"><?php self::the_icon( 'domain' ); ?>Domain expires</span>
                 <?php if ( isset( $summary['domain_days_remaining'] ) && null !== $summary['domain_days_remaining'] ) : ?>
                     <span class="svc-stat__value"><?php echo esc_html( $summary['domain_days_remaining'] ); ?> <span class="svc-stat__unit">days</span></span>
                 <?php else : ?>
@@ -564,7 +515,7 @@ class Site_Vigil_Connector {
                 <?php endif; ?>
             </div>
             <div class="svc-stat">
-                <span class="svc-stat__label"><?php echo self::icon( 'ssl' ); ?>SSL certificate</span>
+                <span class="svc-stat__label"><?php self::the_icon( 'ssl' ); ?>SSL certificate</span>
                 <?php if ( isset( $summary['ssl_days_remaining'] ) && null !== $summary['ssl_days_remaining'] ) : ?>
                     <span class="svc-stat__value"><?php echo esc_html( $summary['ssl_days_remaining'] ); ?> <span class="svc-stat__unit">days</span></span>
                 <?php else : ?>
@@ -575,7 +526,7 @@ class Site_Vigil_Connector {
 
         <?php if ( 'OFFLINE' !== $status ) : ?>
         <div class="svc-incident-line <?php echo $last_incident ? '' : 'svc-none'; ?>">
-            <?php echo self::icon( 'check' ); ?>
+            <?php self::the_icon( 'check' ); ?>
             <?php if ( $last_incident ) : ?>
                 <?php $ended_at = strtotime( $last_incident['started_at'] ) + ( (int) $last_incident['duration_minutes'] * 60 ); ?>
                 All clear for <b><?php echo esc_html( human_time_diff( $ended_at, time() ) ); ?></b>
@@ -588,13 +539,13 @@ class Site_Vigil_Connector {
 
         <div class="svc-actions" id="svc-actions">
             <a href="<?php echo esc_url( self::deep_link_url() ); ?>" class="button button-primary<?php echo 'OFFLINE' === $status ? ' svc-btn-danger' : ''; ?>" target="_blank" rel="noopener noreferrer">
-                <?php echo 'OFFLINE' === $status ? 'View incident' : 'View full dashboard'; ?> <?php echo self::icon( 'arrow' ); ?>
+                <?php echo 'OFFLINE' === $status ? 'View incident' : 'View full dashboard'; ?> <?php self::the_icon( 'arrow' ); ?>
             </a>
             <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=site_vigil_refresh_summary' ), 'site_vigil_refresh_summary' ) ); ?>" class="button">Refresh</a>
             <button type="button" class="button-link svc-danger-link" onclick="svcShowDisconnectConfirm();">Disconnect</button>
         </div>
         <div class="svc-confirm" id="svc-confirm" style="display:none;">
-            <p>Disconnect this site from Site Vigil? It will stop reporting status here until reconnected with a new pairing code.</p>
+            <p>Disconnect this site from Site Vigil? Visitor tracking on this site stops, and status is no longer shown here until you reconnect. Uptime checks continue until you remove the site from your Site Vigil dashboard.</p>
             <div class="svc-confirm__actions">
                 <button type="button" class="button" onclick="svcHideDisconnectConfirm();">Cancel</button>
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;">
